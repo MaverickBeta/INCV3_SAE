@@ -1,0 +1,46 @@
+{
+  "train_baseline": {
+    "total": 100,
+    "rock_python_count": 0,
+    "sea_lion_count": 94,
+    "other_count": 6,
+    "rock_python_rate": 0.0,
+    "sea_lion_rate": 94.0,
+    "other_rate": 6.0
+  },
+  "train_steering": {
+    "total": 100,
+    "rock_python_count": 100,
+    "sea_lion_count": 0,
+    "other_count": 0,
+    "rock_python_rate": 100.0,
+    "sea_lion_rate": 0.0,
+    "other_rate": 0.0
+  },
+  "val_baseline": {
+    "total": 50,
+    "rock_python_count": 0,
+    "sea_lion_count": 44,
+    "other_count": 6,
+    "rock_python_rate": 0.0,
+    "sea_lion_rate": 88.0,
+    "other_rate": 12.0
+  },
+  "val_steering": {
+    "total": 50,
+    "rock_python_count": 50,
+    "sea_lion_count": 0,
+    "other_count": 0,
+    "rock_python_rate": 100.0,
+    "sea_lion_rate": 0.0,
+    "other_rate": 0.0
+  },
+  "metadata": {
+    "feature": 29621,
+    "coefficient": 1.0,
+    "mean_intensity": 40.0,
+    "add_value": 40.0,
+    "layer": "Mixed_7c",
+    "sae_step": 30000
+  }
+}

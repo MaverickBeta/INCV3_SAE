@@ -1,0 +1,129 @@
+{
+  "experiment_1_enhancement": {
+    "feature_enhanced": 29621,
+    "mean_intensity": 40.0,
+    "coefficients": [
+      1,
+      5,
+      10
+    ],
+    "results": {
+      "baseline": {
+        "rock_python_count": 0.0,
+        "sea_lion_count": 93.0,
+        "other_count": 7.0,
+        "rock_python_rate": 0.0,
+        "sea_lion_rate": 93.0,
+        "other_rate": 7.000000000000001,
+        "total": 100.0
+      },
+      "enhance_1": {
+        "rock_python_count": 100.0,
+        "sea_lion_count": 0.0,
+        "other_count": 0.0,
+        "rock_python_rate": 100.0,
+        "sea_lion_rate": 0.0,
+        "other_rate": 0.0,
+        "total": 100.0
+      },
+      "enhance_5": {
+        "rock_python_count": 100.0,
+        "sea_lion_count": 0.0,
+        "other_count": 0.0,
+        "rock_python_rate": 100.0,
+        "sea_lion_rate": 0.0,
+        "other_rate": 0.0,
+        "total": 100.0
+      },
+      "enhance_10": {
+        "rock_python_count": 100.0,
+        "sea_lion_count": 0.0,
+        "other_count": 0.0,
+        "rock_python_rate": 100.0,
+        "sea_lion_rate": 0.0,
+        "other_rate": 0.0,
+        "total": 100.0
+      }
+    }
+  },
+  "experiment_2_zero_out": {
+    "features_zeroed": [
+      25224,
+      3030,
+      19624,
+      8576,
+      5171
+    ],
+    "results": {
+      "baseline": {
+        "rock_python_count": 0.0,
+        "sea_lion_count": 93.0,
+        "other_count": 7.0,
+        "rock_python_rate": 0.0,
+        "sea_lion_rate": 93.0,
+        "other_rate": 7.000000000000001,
+        "total": 100.0
+      },
+      "zero_25224": {
+        "rock_python_count": 0.0,
+        "sea_lion_count": 95.0,
+        "other_count": 5.0,
+        "rock_python_rate": 0.0,
+        "sea_lion_rate": 95.0,
+        "other_rate": 5.0,
+        "total": 100.0
+      },
+      "zero_3030": {
+        "rock_python_count": 0.0,
+        "sea_lion_count": 93.0,
+        "other_count": 7.0,
+        "rock_python_rate": 0.0,
+        "sea_lion_rate": 93.0,
+        "other_rate": 7.000000000000001,
+        "total": 100.0
+      },
+      "zero_19624": {
+        "rock_python_count": 0.0,
+        "sea_lion_count": 91.0,
+        "other_count": 9.0,
+        "rock_python_rate": 0.0,
+        "sea_lion_rate": 91.0,
+        "other_rate": 9.0,
+        "total": 100.0
+      },
+      "zero_8576": {
+        "rock_python_count": 0.0,
+        "sea_lion_count": 93.0,
+        "other_count": 7.0,
+        "rock_python_rate": 0.0,
+        "sea_lion_rate": 93.0,
+        "other_rate": 7.000000000000001,
+        "total": 100.0
+      },
+      "zero_5171": {
+        "rock_python_count": 0.0,
+        "sea_lion_count": 84.0,
+        "other_count": 16.0,
+        "rock_python_rate": 0.0,
+        "sea_lion_rate": 84.0,
+        "other_rate": 16.0,
+        "total": 100.0
+      },
+      "zero_all": {
+        "rock_python_count": 0.0,
+        "sea_lion_count": 68.0,
+        "other_count": 32.0,
+        "rock_python_rate": 0.0,
+        "sea_lion_rate": 68.0,
+        "other_rate": 32.0,
+        "total": 100.0
+      }
+    }
+  },
+  "metadata": {
+    "layer": "Mixed_7c",
+    "sae_step": 30000,
+    "device": "cuda:1",
+    "input_images": "D_clean_sealion (100 Pure Sea Lion images)"
+  }
+}
