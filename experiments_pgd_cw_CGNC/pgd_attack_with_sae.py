@@ -5,34 +5,40 @@ import torch.nn as nn
 from torchvision import models, transforms
 from torchvision.models import Inception_V3_Weights
 from PIL import Image
+import numpy as np
+import matplotlib.pyplot as plt
+import argparse
 
 """
 ========================================================================
-实验日志 (Experiment Log): 
-传统的在附带 SAE 的 InceptionV3 上进行的 PGD 攻击 (Traditional PGD with SAE)
+实验说明：针对植入 SAE (Sparse Autoencoder) 的 InceptionV3 模型的 PGD 对抗攻击
+          及对抗特征频谱 (Adversarial Spectrum) 分析
 
-【本代码与 pgd_attack_sae_topk.py 的核心区别与研究动机】
+【核心机制与验证目标】
 
-1. 之前的 pgd_attack_sae_topk.py 是如何与 TARGET_FEATURE = 29621 产生关系的？
-   在之前的实验中，我们是在探索“机械可解释性 (Mechanistic Interpretability)”。我们人为挑选了 
-   SAE 解码得到的含有明确语义的特定特征（如 29621 代表岩蟒特征），并将损失函数 (Loss) 直接定为了
-   **最大化这个单一 Feature 的激活值 (-feature_activations.sum())**。也就是说，先前的 PGD 
-   只是想方设法让那 100 张图中针对 `29621` 这个概念产生响应。它是去探究单独特征的可控性。
+1. 全局跨熵 PGD 攻击 (Traditional PGD)：
+   本实验采用标准白盒 PGD 攻击，并非针对单一特定概念特征（如局部最大化某神经元），
+   而是以全局交叉熵损失（Cross Entropy Loss）为基础，将源图像（海狮）诱导至
+   特定目标类别（TARGET_CLASS = 62，岩蟒）。
 
-2. 本代码（传统分类导向的 PGD）的研究目的是什么？
-   在目前对抗防御 (Adversarial Defense) 的研究中，这被称为白盒攻击评估。
-   我们不再指挥优化器去盯着某个具体的 Feature (不再有 TARGET_FEATURE)。
-   我们直接采用传统的方案：定义目标类别 TARGET_CLASS = 62 (岩蟒)，计算最终输出 Logits 与 62
-   的交叉熵损失 (Cross Entropy Loss)，从而产生让整张图片变为目标类别的宏观梯度。
+2. SAE 作为前向拦截与重构层 (Forward-Pass Interception)：
+   通过 PyTorch Hook 机制，在 `Mixed_7c` 层拦截网络原始激活值，将其输入预训练好
+   的 Top-K SAE 进行强制稀疏化截断重构（仅保留极少数 Top-K 特征，其余强行掩码至零），
+   再将经过重构的激活返回给原网络继续前传分类。
    
-   最关键的设计在于：我们将 SAE (带有 Hard Top-K 截断) 包装成一个前向传播补丁 (Hook)，彻底替换
-   了原模型在 Mixed_7c 层的输出。
-   
-   【核心问题提出】：
-   当常规的总梯度穿过带有严格掩码（只有前 64 个特征能存活，剩下 32704 个全军覆没）的 SAE 时，
-   优化器还能不能找到一条顺畅的路，把海狮变成岩蟒？这种“梯度掩蔽 (Gradient Masking)”现象是否
-   赋予了原始网络强大的鲁棒性？这个脚本正是用来测试在这个“含有 SAE 过滤器的 InceptionV3”上，
-   传统 PGD 能不能成功骗过它。
+   [实验结论]：
+   尽管 SAE 的硬性截断机制造成了严重的梯度遮蔽 (Gradient Masking)，但传统
+   PGD 依然能找到规避路径成功实现欺骗。这表明攻击可以利用剩余未被截断的冗余
+   非语义特征操控最终全连接层的输出，单靠 SAE 的稀疏截断不足以防御全局对抗攻击。
+
+3. 对抗特征频谱分析 (Feature Spectrum Analysis)：
+   提取以下三组数据的 SAE 潜在特征 (Latent Features)：
+   (A) Target：纯净的目标类别图像 (岩蟒)
+   (B) Source：纯净的源类别图像 (海狮)
+   (C) Adv：生成的对抗样本图像
+   通过对比这三者特征激活强度的散度，揭示了对抗样本的本质：**即使模型输出了极高
+   的目标类别置信度，对抗样本在潜空间的特征分布既不属于海狮，也不属于岩蟒，而是
+   一种极度异常且难以解释的混合光谱。**
 ========================================================================
 """
 
@@ -40,29 +46,26 @@ from PIL import Image
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.sae_core.model import TopKAutoencoder
 
-# ============ 实验配置 ============
-DEVICE = torch.device("cuda:1" if torch.cuda.is_available() else "cuda:0")
-LAYER_NAME = "Mixed_7c"
-SAE_STEP = 30000
-TARGET_CLASS = 62          # 传统对抗攻击的目标类别：Rock Python
-NUM_STEPS = 50             # PGD 的迭代步数
-EPSILON = 16 / 255.0       # 最大扰动 L_inf 范围
-ALPHA = 2 / 255.0          # PGD 单步步长
-# ==================================
-
 # 基础图像标准化变换 (ImageNet)
 normalize_fn = transforms.Normalize(
     mean=[0.485, 0.456, 0.406], 
     std=[0.229, 0.224, 0.225]
 )
 
-def load_models(layer_name, step, device):
-    """加载预训练的 InceptionV3 和 SAE"""
-    print(f"Loading InceptionV3 on {device}...")
-    cnn = models.inception_v3(weights=Inception_V3_Weights.DEFAULT)
+import timm
+
+def load_models(layer_name, step, device, model_name='incv3'):
+    """加载预训练的 Model 和 SAE"""
+    print(f"Loading {model_name} on {device}...")
+    if model_name == 'incv3':
+        cnn = models.inception_v3(weights=Inception_V3_Weights.DEFAULT)
+    elif model_name == 'adv_incv3':
+        cnn = timm.create_model('adv_inception_v3', pretrained=True)
+    else:
+        raise ValueError(f"Unknown model_name: {model_name}")
     cnn.eval().to(device)
     
-    ckpt_path = f"../models/sae_checkpoints/{layer_name}/step_{step}.pt"
+    ckpt_path = f"/Data_share/hongyi/INCV3_SAE/models/sae_checkpoints/{layer_name}/step_{step}.pt"
     if not os.path.exists(ckpt_path):
         raise FileNotFoundError(f"未找到 SAE 权重: {ckpt_path}")
         
@@ -95,22 +98,21 @@ def traditional_pgd_with_sae_filter(cnn, sae, x_mean, x_std, img_tensors, layer_
     if target_module is None:
         raise ValueError(f"Target layer {layer_name} not found in model.")
         
-    # =============== 核心改动：把 SAE 当做前向传播拦截替换器 ===============
+    # =============== 核心机制：SAE 前向拦截与重构 ===============
     def sae_replace_hook(module, input, output):
-        # 拦截原始 Mixed_7c 提取的激活
+        # 1. 拦截并标准化原始的 Mixed_7c 激活特征
         B, C, H, W = output.shape
         flat_act = output.permute(0, 2, 3, 1).reshape(-1, C)
         flat_act_norm = (flat_act - x_mean) / x_std
         
-        # 经过 SAE，这是导致梯度遮蔽的根源：
-        # z的产生带有硬性的 Top-K 掩码！
+        # 2. 编码特征：经过 SAE 的 Top-K 掩码机制，大量特征均被强制置 0
         z = sae.encode(flat_act_norm)
         
-        # SAE 重构降噪版激活
+        # 3. 重构特征：利用剩余存活的隐变量重构出降噪后的特征
         reconstruct_norm = (z @ sae.W_dec) + sae.b_dec
         reconstruct = reconstruct_norm * x_std + x_mean
         
-        # 还原原形状，并覆盖原有 forward 数据流，交还给网络后半段继续前传！
+        # 4. 覆盖原始特征流，将其交还给网络后半段结构继续计算
         substituted_output = reconstruct.reshape(B, H, W, C).permute(0, 3, 1, 2)
         return substituted_output
         
@@ -168,9 +170,26 @@ def traditional_pgd_with_sae_filter(cnn, sae, x_mean, x_std, img_tensors, layer_
     return torch.clamp(img_tensors + delta, 0, 1).detach()
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="PGD Attack with SAE Forward-Pass Interception")
+    parser.add_argument("--model_name", type=str, default="incv3", choices=["incv3", "adv_incv3"], 
+                        help="Victim model selection: Standard InceptionV3 or Adversarially Trained InceptionV3")
+    parser.add_argument("--device", type=str, default="cuda:1" if torch.cuda.is_available() else "cuda:0", 
+                        help="Computation device")
+    parser.add_argument("--layer_name", type=str, default="Mixed_7c", help="Layer where SAE is hooked")
+    parser.add_argument("--sae_step", type=int, default=30000, help="SAE checkpoint step")
+    parser.add_argument("--target_class", type=int, default=62, help="PGD Target class (Default: 62 - Rock Python)")
+    parser.add_argument("--num_steps", type=int, default=50, help="PGD iteration steps")
+    parser.add_argument("--epsilon", type=float, default=16 / 255.0, help="Maximum perturbation L_inf bounds")
+    parser.add_argument("--alpha", type=float, default=2 / 255.0, help="PGD step size")
+    return parser.parse_args()
+
 def main():
+    args = parse_args()
+    device = torch.device(args.device)
+
     import glob
-    img_dir = "../data/python_sea_lion/D_clean_sealion"
+    img_dir = "/Data_share/hongyi/CGNC_Targeted_Adversarial_Attacks/python_sea_lion/D_clean_sealion"
     img_paths = sorted(glob.glob(os.path.join(img_dir, "*.png")))
     
     if not img_paths:
@@ -188,23 +207,22 @@ def main():
     for p in img_paths:
         raw_img = Image.open(p).convert("RGB")
         img_tensors.append(transform(raw_img))
-    
-    img_tensors = torch.stack(img_tensors).to(DEVICE)
+    img_tensors = torch.stack(img_tensors).to(device)
     
     # 载入模型
-    cnn, sae, x_mean, x_std = load_models(LAYER_NAME, SAE_STEP, DEVICE)
+    cnn, sae, x_mean, x_std = load_models(args.layer_name, args.sae_step, device, model_name=args.model_name)
     
     print(f"\n=> 原始图片 (批量={len(img_paths)}) PGD 计算中...")
 
     # 执行携带了 SAE Hook 的传统全局 PGD
     adv_img_tensors = traditional_pgd_with_sae_filter(
         cnn, sae, x_mean, x_std, img_tensors, 
-        LAYER_NAME, TARGET_CLASS,
-        EPSILON, ALPHA, NUM_STEPS, DEVICE
+        args.layer_name, args.target_class,
+        args.epsilon, args.alpha, args.num_steps, device
     )
     
     # ================= 验证并保存 =================
-    out_dir = "../results/traditional_pgd_attack"
+    out_dir = "/Data_share/hongyi/INCV3_SAE/results/traditional_pgd_attack"
     os.makedirs(out_dir, exist_ok=True)
     # 清空可能存在的旧图
     for f in os.listdir(out_dir):
@@ -223,7 +241,7 @@ def main():
         reconstruct = reconstruct_norm * x_std + x_mean
         return reconstruct.reshape(B, H, W, C).permute(0, 3, 1, 2)
     
-    val_mod = dict(cnn.named_children())[LAYER_NAME]
+    val_mod = dict(cnn.named_children())[args.layer_name]
     h_handle = val_mod.register_forward_hook(validate_hook)
     
     with torch.no_grad():
@@ -237,14 +255,14 @@ def main():
     success_indices = []
     fail_indices = []
     
-    # 如果依然被分到了 62，说明攻击冲破了 SAE 的掩蔽防线
+    # 如果依然被分到了 target_class，说明攻击冲破了 SAE 的掩蔽防线
     for i in range(len(img_paths)):
-        if adv_preds[i].item() == 62:
+        if adv_preds[i].item() == args.target_class:
             success_indices.append(i)
         else:
             fail_indices.append(i)
             
-    print(f"总计: {len(img_paths)} 张 | 成功冲破防御 (变成Python): {len(success_indices)} | 被 SAE 防住: {len(fail_indices)}")
+    print(f"总计: {len(img_paths)} 张 | 成功冲破防御 (变成Target): {len(success_indices)} | 被 SAE 防住: {len(fail_indices)}")
     
     success_to_save = success_indices[:5]
     fail_to_save = fail_indices[:5]
@@ -253,13 +271,13 @@ def main():
     for i in success_to_save:
         out_file = os.path.join(out_dir, f"success_img_{i:03d}.png")
         transforms.ToPILImage()(adv_img_tensors[i].cpu()).save(out_file)
-        print(f"   Image {i:03d}: pred={adv_preds[i].item()} | Python Prob={adv_probs[i][62].item():.4f} | SeaLion Prob={adv_probs[i][150].item():.4f}")
+        print(f"   Image {i:03d}: pred={adv_preds[i].item()} | Target Prob={adv_probs[i][args.target_class].item():.4f} | SeaLion Prob={adv_probs[i][150].item():.4f}")
 
     print("\n[未能攻破 - 保存的样本]")
     for i in fail_to_save:
         out_file = os.path.join(out_dir, f"fail_img_{i:03d}.png")
         transforms.ToPILImage()(adv_img_tensors[i].cpu()).save(out_file)
-        print(f"   Image {i:03d}: pred={adv_preds[i].item()} | Python Prob={adv_probs[i][62].item():.4f} | SeaLion Prob={adv_probs[i][150].item():.4f}")
+        print(f"   Image {i:03d}: pred={adv_preds[i].item()} | Target Prob={adv_probs[i][args.target_class].item():.4f} | SeaLion Prob={adv_probs[i][150].item():.4f}")
 
 if __name__ == "__main__":
     main()

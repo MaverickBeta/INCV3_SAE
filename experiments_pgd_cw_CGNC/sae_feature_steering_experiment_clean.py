@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-SAE Feature Steering 实验脚本
-基于 Mean Activation Intensity 的 Feature Steering
+[实验 2] 特征主导性操纵与注入实验 (Latent Feature Steering / Enhancement on Clean Images)
+
+核心思路：
+【主动诱导/无中生有】基于完全纯净的图像输入（没有任何 PGD 对抗扰动的纯洁 Sea Lion 海狮图像），模型原本可将其正确分类。
+我们在模型正向推理的隐藏层中，人为强制“注入和放大”代表 Rock Python（蟒蛇）的语义特征（如特征 29621）。
+目的是探究：这些单一/少数几个特征是否具备极其纯粹和压倒性的话语权（因果强制力）？
+能否仅凭隐藏层注射这点特征脑电波，就凭空让模型产生视觉上的分类幻觉，把眼前纯白无瑕的海狮一口咬定是蟒蛇？
 
 实验内容：
-1. 增强实验：对 feature 29621 进行增强，coefficient=1, 5, 10
-2. 归零实验：对 features [25224, 3030, 19624, 8576, 5171] 的 hidden output 归零
-
-输入：100张 Pure Sea Lion 图片 (data/python_sea_lion/D_clean_sealion)
-输出：INCV3 对 rock python 和 sea lion 两个类的识别率
+1. 增强注入 (Steering)：向指定 Feature 中注入 coefficient * mean_intensity 的伪造激活强度
+2. 对比归零 (Ablation Control)：将指定 Features 归零作为基础参考对照
 """
 
 import os
@@ -24,7 +26,7 @@ from tqdm import tqdm
 from typing import Dict, List, Tuple, Optional
 
 # 添加项目根目录到路径
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.sae_core.model import TopKAutoencoder
 import config.extraction_config as cfg
@@ -336,7 +338,7 @@ def load_models(layer_name: str, step: int, device):
     cnn.eval().to(device)
     
     # 加载 SAE
-    ckpt_path = f"models/sae_checkpoints/{layer_name}/step_{step}.pt"
+    ckpt_path = f"/Data_share/hongyi/INCV3_SAE/models/sae_checkpoints/{layer_name}/step_{step}.pt"
     if not os.path.exists(ckpt_path):
         raise FileNotFoundError(f"SAE checkpoint not found: {ckpt_path}")
     
@@ -457,7 +459,7 @@ def save_results(enhance_results: Dict, zero_results: Dict, output_dir: str = "r
 
 
 def main():
-    parser = argparse.ArgumentParser(description="SAE Feature Steering Experiment (Mean Intensity Based)")
+    parser = argparse.ArgumentParser(description="[实验2: 特征操纵注入] Active Latent Feature Steering and Hallucination Induction on Clean Images")
     parser.add_argument("--gpu_id", type=int, default=1, help="GPU ID to use")
     parser.add_argument("--max_images", type=int, default=100, help="Maximum number of images to test")
     parser.add_argument("--layer", type=str, default="Mixed_7c", help="Target layer name")
@@ -485,7 +487,7 @@ def main():
     experiment = SAESteeringExperiment(cnn, sae, x_mean, x_std, LAYER_NAME, DEVICE)
     
     # 3. 加载图片
-    image_dir = os.path.join(cfg.PROJECT_ROOT, "data", "python_sea_lion", "D_clean_sealion")
+    image_dir = "/Data_share/hongyi/CGNC_Targeted_Adversarial_Attacks/python_sea_lion/D_clean_sealion"
     print(f"\n加载图片: {image_dir}")
     images = experiment.load_images(image_dir, max_images=args.max_images)
     print(f"加载了 {images.shape[0]} 张图片")
